@@ -1,74 +1,48 @@
-"""Post each expense into a journal and net the balances."""
+"""A running ledger for one group: post each expense, then net the balances.
+
+Money is counted in whole paise. On each expense the leftover rupees go to
+the people who have received the fewest so far, and paise under a rupee
+stay with the first name on the expense. See SPEC.md.
+"""
+
+from app.currency_utils import PAISE_PER_RUPEE, to_paise
 
 
-class _Journal:
-    def __init__(self) -> None:
-        self.entries: list[tuple[str, int]] = []
-        self.rupees: dict[str, int] = {}
-        self.dust: dict[str, int] = {}
+def net_balances(expenses):
+    """Net paise per person over every expense, in the order recorded.
 
-    def burden(self, name: str) -> int:
-        whole = self.rupees.get(name, 0)
-        leftover = self.dust.get(name, 0)
-        return whole + (leftover + 99) // 100
-
-    def note_rupee(self, name: str) -> None:
-        self.rupees[name] = self.rupees.get(name, 0) + 1
-
-    def note_dust(self, name: str, paise: int) -> None:
-        self.dust[name] = self.dust.get(name, 0) + paise
-
-    def post(self, name: str, paise: int) -> None:
-        self.entries.append((name, paise))
-
-    def balances(self) -> dict[str, int]:
-        totals: dict[str, int] = {}
-        for name, paise in self.entries:
-            totals[name] = totals.get(name, 0) + paise
-        return {name: paise for name, paise in totals.items() if paise}
+    Above zero is owed money and below zero owes money. Anyone who is
+    square is left out.
+    """
+    counts = {}
+    totals = {}
+    for expense in expenses:
+        paise = to_paise(expense["amount"])
+        _post(totals, expense["payer"], paise)
+        shares = split_shares(paise, expense["participants"], counts)
+        for person, share in shares.items():
+            _post(totals, person, -share)
+    return {name: paise for name, paise in totals.items() if paise}
 
 
-def _paise(amount: object) -> int:
-    whole, frac = str(amount).split(".")
-    return int(whole) * 100 + int(frac[:2])
+def split_shares(paise, people, counts):
+    """Each person's share in paise. Adds to counts for leftover rupees.
 
-
-def _direction(journal: _Journal, participants: list[str]) -> int:
-    loads = [journal.burden(name) for name in participants]
-    if max(loads) != min(loads):
-        return -1
-    return 1
-
-
-def _order(journal: _Journal, participants: list[str]) -> list[int]:
-    direction = _direction(journal, participants)
-    loads = [journal.burden(name) for name in participants]
-    return sorted(range(len(participants)), key=lambda index: (loads[index], direction * index))
-
-
-def _shares(journal: _Journal, total: int, participants: list[str]) -> list[int]:
-    rupees, dust = divmod(total, 100)
-    base, extra = divmod(rupees, len(participants))
-    shares = [base * 100 for _ in participants]
-    for index in _order(journal, participants)[:extra]:
-        shares[index] += 100
-        journal.note_rupee(participants[index])
-    if dust:
-        shares[0] += dust
-        journal.note_dust(participants[0], dust)
+    Whole rupees are split equally. The leftover rupees go one each to the
+    people with the smallest count, the earlier name first on a tie. Paise
+    under a rupee stay with the first name and are not counted.
+    """
+    rupees, dust = divmod(paise, PAISE_PER_RUPEE)
+    base, extra = divmod(rupees, len(people))
+    shares = {person: base * PAISE_PER_RUPEE for person in people}
+    fewest_first = sorted(people, key=lambda name: counts.get(name, 0))
+    for person in fewest_first[:extra]:
+        shares[person] += PAISE_PER_RUPEE
+        counts[person] = counts.get(person, 0) + 1
+    shares[people[0]] += dust
     return shares
 
 
-def net_balances(expenses: list[dict]) -> dict[str, int]:
-    journal = _Journal()
-    for expense in expenses:
-        participants = [str(person) for person in expense["participants"]]
-        total = _paise(expense["amount"])
-        shares = _shares(journal, total, participants)
-        payer = str(expense["payer"])
-        journal.post(payer, total)
-        for person, share in zip(participants, shares, strict=True):
-            journal.post(person, -share)
-    if sum(paise for _, paise in journal.entries) != 0:
-        raise RuntimeError("ledger does not balance")
-    return journal.balances()
+def _post(totals, name, paise):
+    """Add paise to one person's running total."""
+    totals[name] = totals.get(name, 0) + paise

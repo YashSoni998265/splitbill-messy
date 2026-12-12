@@ -15,35 +15,66 @@ from app.currency_utils import (
 )
 from app.db import get_group
 from app.exceptions import InvalidRequestError, NotFoundError, swallow
-from app.settlement_engine import balances_for, settle, split_shares
+from app.ledger import net_balances, split_shares
+from app.settlement_engine import balances_for, settle
+
+PEOPLE = ["Dev", "Rhea", "Asha"]
 
 
 @pytest.mark.parametrize(
-    ("paise", "shares"),
+    ("paise", "shares", "counts"),
     [
-        (10000, [3400, 3300, 3300]),
-        (10100, [3400, 3400, 3300]),
-        (10050, [3400, 3350, 3300]),
-        (9000, [3000, 3000, 3000]),
-        (100, [100, 0, 0]),
-        (1, [1, 0, 0]),
+        (10000, [3400, 3300, 3300], {"Dev": 1}),
+        (10100, [3400, 3400, 3300], {"Dev": 1, "Rhea": 1}),
+        (10050, [3450, 3300, 3300], {"Dev": 1}),
+        (9000, [3000, 3000, 3000], {}),
+        (100, [100, 0, 0], {"Dev": 1}),
+        (1, [1, 0, 0], {}),
     ],
 )
-def test_split_shares_gives_leftover_rupees_to_the_earliest(paise, shares):
-    split = split_shares(paise, ["Dev", "Rhea", "Asha"])
-    assert list(split) == ["Dev", "Rhea", "Asha"]
+def test_a_first_split_gives_leftovers_to_the_earliest(paise, shares, counts):
+    seen = {}
+    split = split_shares(paise, PEOPLE, seen)
+    assert list(split) == PEOPLE
     assert list(split.values()) == shares
     assert sum(split.values()) == paise
+    assert seen == counts
 
 
-def test_balances_are_in_paise_and_add_up_to_zero():
+def test_leftovers_go_to_the_smallest_count_first():
+    seen = {"Dev": 1}
+    split = split_shares(10000, PEOPLE, seen)
+    assert list(split.values()) == [3300, 3400, 3300]
+    assert seen == {"Dev": 1, "Rhea": 1}
+
+
+def test_paise_stay_with_the_first_name_and_are_not_counted():
+    seen = {}
+    assert split_shares(1050, ["Rhea", "Dev"], seen) == {
+        "Rhea": 550,
+        "Dev": 500,
+    }
+    assert seen == {}
+
+
+def test_net_balances_are_in_paise_and_add_up_to_zero():
     expenses = [
-        {"payer": "Asha", "amount": "100.00", "participants": []},
+        {"payer": "Asha", "amount": "100.00", "participants": PEOPLE},
         {"payer": "Dev", "amount": "7.00", "participants": ["Rhea"]},
     ]
-    balances = balances_for(expenses, ["Dev", "Rhea", "Asha"])
-    assert balances == {"Dev": -2700, "Rhea": -4000, "Asha": 6700}
+    assert net_balances(expenses) == {
+        "Asha": 6700,
+        "Dev": -2700,
+        "Rhea": -4000,
+    }
+    balances = balances_for(expenses, [*PEOPLE, "Kabir"])
+    assert balances == {"Dev": -2700, "Rhea": -4000, "Asha": 6700, "Kabir": 0}
     assert sum(balances.values()) == 0
+
+
+def test_anyone_who_is_square_is_left_out_of_net_balances():
+    lunch = {"payer": "Asha", "amount": "50.00", "participants": ["Asha"]}
+    assert net_balances([lunch]) == {}
 
 
 def test_settling_no_expenses_gives_no_transfers():

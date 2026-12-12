@@ -50,10 +50,10 @@ def test_the_dinner_example(group, expense, transfers):
     [
         ("10.00", "4.00", "3.00"),
         ("101.00", "34.00", "34.00"),
-        ("100.50", "34.00", "33.50"),
+        ("100.50", "34.50", "33.00"),
     ],
 )
-def test_each_leftover_rupee_goes_to_the_earliest_names(
+def test_on_a_first_expense_leftovers_go_to_the_earliest_names(
     group, expense, transfers, amount, dev_pays, rhea_pays
 ):
     group_id = group()
@@ -135,8 +135,91 @@ def test_expenses_net_out_across_the_group(group, expense, transfers):
     expense(group_id, payer="Asha", amount="100.00")
     expense(group_id, payer="Dev", amount="100.00")
     assert transfers(group_id) == [
-        pays("Rhea", "Dev", "32.00"),
+        pays("Rhea", "Dev", "33.00"),
         pays("Rhea", "Asha", "34.00"),
+    ]
+
+
+def test_a_second_dinner_gives_the_leftover_to_the_next_person(
+    group, expense, transfers
+):
+    group_id = group()
+    expense(group_id, payer="Asha", amount="100.00", participants=DINNER)
+    expense(group_id, payer="Asha", amount="100.00", participants=DINNER)
+    assert transfers(group_id) == [
+        pays("Dev", "Asha", "67.00"),
+        pays("Rhea", "Asha", "67.00"),
+    ]
+
+
+def test_two_leftovers_in_a_row_go_to_different_people(
+    group, expense, transfers
+):
+    group_id = group()
+    expense(group_id, payer="Asha", amount="5.00", participants=DINNER)
+    expense(group_id, payer="Asha", amount="5.00", participants=DINNER)
+    assert transfers(group_id) == [
+        pays("Dev", "Asha", "4.00"),
+        pays("Rhea", "Asha", "3.00"),
+    ]
+
+
+def test_paise_stay_with_the_first_name_and_are_not_counted(
+    group, expense, transfers
+):
+    group_id = group()
+    expense(group_id, payer="Asha", amount="100.00", participants=DINNER)
+    expense(
+        group_id, payer="Rhea", amount="10.50", participants=["Rhea", "Dev"]
+    )
+    expense(group_id, payer="Asha", amount="100.00", participants=DINNER)
+    assert transfers(group_id) == [
+        pays("Dev", "Asha", "72.00"),
+        pays("Rhea", "Asha", "62.00"),
+    ]
+
+
+def test_people_not_on_an_expense_are_skipped_for_its_leftovers(
+    group, expense, transfers
+):
+    group_id = group()
+    expense(
+        group_id, payer="Asha", amount="11.00", participants=["Rhea", "Asha"]
+    )
+    expense(group_id, payer="Asha", amount="100.00", participants=DINNER)
+    assert transfers(group_id) == [
+        pays("Dev", "Asha", "34.00"),
+        pays("Rhea", "Asha", "39.00"),
+    ]
+
+
+def test_ties_go_to_the_earlier_name_in_the_expense_list(
+    group, expense, transfers
+):
+    group_id = group()
+    expense(
+        group_id,
+        payer="Asha",
+        amount="100.00",
+        participants=["Asha", "Rhea", "Dev"],
+    )
+    assert transfers(group_id) == [
+        pays("Dev", "Asha", "33.00"),
+        pays("Rhea", "Asha", "33.00"),
+    ]
+
+
+def test_the_settlement_walks_both_sides_in_group_order(
+    group, expense, transfers
+):
+    group_id = group(["Dev", "Rhea", "Asha", "Kabir"])
+    pair = ["Dev", "Rhea"]
+    expense(group_id, payer="Kabir", amount="200.00", participants=pair)
+    expense(group_id, payer="Asha", amount="100.00", participants=pair)
+    assert transfers(group_id) == [
+        pays("Dev", "Asha", "100.00"),
+        pays("Dev", "Kabir", "50.00"),
+        pays("Rhea", "Kabir", "150.00"),
     ]
 
 
